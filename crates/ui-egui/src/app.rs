@@ -2,8 +2,8 @@ use super::services::Services;
 use super::state::{AutoSaveBlock, PromptSave, keeps_everything};
 use super::{
     DEFAULT_TAB, MAX_DICTIONARY, MAX_RECENT, SaveInFlight, Session, Status, Value, WordApp, applied_font, assistant, canvas, chrome, crop, dialogs,
-    documents, file_dialogs, i18n, json, panes, paste_picture, printing, push_recent_font, read_aloud, recent_fonts_from, ribbon, system_clipboard,
-    table_pen, theme, updates_ui, window_ui, windows, zotero,
+    documents, file_dialogs, i18n, json, panes, printing, push_recent_font, read_aloud, recent_fonts_from, ribbon, system_clipboard, table_pen,
+    theme, updates_ui, window_ui, windows, zotero,
 };
 use craft::platform::clock::monotonic_ms;
 use craft::theme::ComponentSet;
@@ -17,6 +17,8 @@ mod commands;
 mod control;
 mod files;
 pub(crate) use files::Closing;
+#[cfg(test)]
+pub(crate) use files::suggested_stem;
 pub(crate) mod fonts;
 mod frame;
 mod input;
@@ -79,6 +81,7 @@ impl WordApp {
             dialog_hooks,
             dialog_answers,
             edits,
+            edits_gesture,
             keytips_active,
             options_state,
             print,
@@ -105,6 +108,7 @@ impl WordApp {
             command_states: Default::default(),
             command_states_cache: None,
             keytip_cache: None,
+            search_cache: None,
             fonts_frames: 0,
             clipboard_published: false,
             printing: Default::default(),
@@ -118,6 +122,7 @@ impl WordApp {
             control: None,
             capture_token: 0,
             native_scale: 1.0,
+            software_drawing: false,
             auto_scale_limit: f32::INFINITY,
             legacy_interface_size: None,
             applied_editing: None,
@@ -130,9 +135,13 @@ impl WordApp {
             user_origin: false,
             read_aloud_error: None,
             autosave_path: None,
+            autosave_choice: None,
+            read_from: None,
             saves_in_flight: Vec::new(),
             fallback_chooser: false,
             font_generation: wordcraft_fonts::FontDb::global().generation(),
+            #[cfg(test)]
+            font_catalog: None,
             recovery_seen: false,
             no_document: None,
             parked: Default::default(),
@@ -167,6 +176,7 @@ impl WordApp {
             dialog_hooks,
             dialog_answers,
             edits,
+            edits_gesture,
             keytips_active,
             options_state,
             print,
@@ -214,9 +224,16 @@ impl WordApp {
         if let Some(theme) = crate::theme::framework_theme(self.ui.theme) {
             env = env.library_theme(theme);
         }
-        env.motion = self.ui.animations.motion();
+        env.motion = self.ui.animations.motion_drawn(self.software_drawing);
         env.sizes = std::sync::Arc::clone(&APP_SIZES);
         env
+    }
+
+    /// The window is drawn by the processor (`on`), as the desktop app finds once it knows the
+    /// graphics adapter. Animations that follow the system then stop: the caret blinks without
+    /// fading or gliding, and nothing fades, slides or spins. On in File › Options still animates.
+    pub fn set_software_drawing(&mut self, on: bool) {
+        self.software_drawing = on;
     }
 
     /// What this frame's mode and motion choices resolve to: the system's answer replaces `System`.
@@ -320,6 +337,7 @@ impl WordApp {
     pub fn logic(&mut self, ctx: &egui::Context) {
         let lang = i18n::Lang::from_pref(&self.ui.language);
         if self.ctx.is_none() {
+            theme::set_dark_text_curve(ctx);
             self.ctx = Some(ctx.clone());
         }
         updates_ui::tick(self, ctx);
@@ -354,6 +372,7 @@ impl WordApp {
         // draws, for itself.
         self.window_work(ctx);
         self.drain_inbox();
+        crate::keys::tick_paste_wait(self, ctx);
         self.paste_arrived(ctx);
         // Focus hides the title bar's search box: a search left open there has no box to show it, and would keep
         // Escape from leaving Focus (#5398).
