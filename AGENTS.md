@@ -74,6 +74,7 @@ WordCraft is a Rust word processor targeting Microsoft Word parity, for macOS, W
 - Attribution: `ATTRIBUTION.md`, a row per asset file, checked by `cargo xtask assets`. Icons are our own SVG set in `crates/ui-egui/icons/` (draw new icons there); sample content is in `crates/engine/src/sample.rs` and `cmd/design.rs`.
 - Fonts and language data come from other repositories as optional build inputs: craft-fonts through `CRAFT_FONTS_DIR`, and craft-i18n's `language-data/` through `CRAFT_I18N_DIR` (pinned by `craft-i18n.rev`; CI checks it out). Without craft-i18n the app builds with fallback spelling and no pattern hyphenation, so proofing tests need it. Proprietary font requests use installed fonts or the open substitutes in `crates/fonts/src/word.rs`. Layout tests use the fixed fonts in `assets/fonts/` ([docs/testing.md](docs/testing.md)).
 - Run: `cargo run --release -p wordcraft -- --sample --control 7981` starts the app with a sample document and the control channel. It takes JSON lines on `127.0.0.1:7981`: authenticate once per connection with the token from `~/.config/wordcraft/control-key.local-7981` (macOS: `~/Library/Application Support/WordCraft/`), `{"id":1,"method":"auth","params":{"token":"…"}}`, then send requests without a token; methods are in `crates/ui-egui/src/control.rs`, docs in `docs/control-protocol.md` (Token). Headless screenshots: `cargo run --release -p wordcraft-ui-egui --example ui_shot -- script.jsonl`. CLI: `wordcraft-cli convert|run|commands|parity`. MCP: `wordcraft-cli mcp --automation-read-root DIR --automation-write-root DIR` (both required; `--connect` is refused until the app confines its control channel, #3695), see `docs/mcp.md`.
+- Headless column ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): `cargo xtask parity` marks a catalog feature `headless: yes` only when its command is in the engine registry that `wordcraft-cli` and the MCP server load (never a `ui.*` id). A missing feature takes its `no`/`partial` value and `reach:` (`window`, `os` or `engine-gap`) from `HEADLESS` in `crates/engine/src/catalog.rs`, or reads `unknown`. When a command lands, delete its mark; `headless_marks_are_current` fails on a stale one.
 - Notes and progress: `plan/` is an optional gitignored notebook. Committed: `ROADMAP.md` (progress log), `docs/gaps.md`, `docs/roadmap.md`, `docs/target-app-parity.md`, `docs/architecture.md` and the parity checklists.
 - Contributor credits: `docs/contributors.md`.
 
@@ -81,29 +82,13 @@ WordCraft is a Rust word processor targeting Microsoft Word parity, for macOS, W
 - This Mirai fork has removed the ArtCraft brand files (`docs/brand/`, ArtCraft Team trademarks), as upstream asks of forks. Keep them out when merging upstream.
 
 
-## OpenCode: delegación a subagentes
-- Usa GPT-6.1 Terra como primera opción para subagentes, priorizando el proveedor OpenAI. Puedes usar otros modelos y proveedores cuando la tarea lo requiera. Consulta los modelos disponibles antes de seleccionarlos; no fijes identificadores de API en el código o la documentación.
-- Delega tareas acotadas de búsqueda, revisión, implementación y pruebas según las capacidades disponibles, sin exigir verificación cruzada entre proveedores. El usuario decidirá cuándo verificar el trabajo o solicitar un agente verificador.
-- Puedes usar modelos de cualquiera de los proveedores disponibles según la tarea; no hay restricción de proveedor para los subagentes.
-- Considera capacidad, fiabilidad, coste y disponibilidad. Si un modelo falla o agota su cuota, informa del cambio y elige una alternativa adecuada de cualquier proveedor disponible; no insistas en el modelo que está fallando.
-- Para resolver problemas complicados (diseño o arquitectura difícil, errores que no ceden, revisiones de alto riesgo), puedes escalar a modelos más capaces, como Claude Opus 5.5, GPT-6.1 Sol u otros de gama alta disponibles. Indica por qué escalas y vuelve al modelo habitual para el trabajo rutinario.
-- El agente principal coordina, toma las decisiones complejas y hace la revisión final del trabajo delegado.
-- Si un modelo solicitado no está disponible, informa al usuario y usa otro cuando sea adecuado.
+## Delegación a subagentes
 
-### Niveles de modelos y roles
-Los niveles orientan la elección; consulta antes los modelos y precios disponibles, porque cambian.
-
-| Nivel | Rol | Modelos |
-|---|---|---|
-| S: escalar | Arquitectura o diseño difícil, errores que no ceden, revisiones de alto riesgo | Claude Opus 5.5, GPT-6.1 Sol |
-| A: habitual | Implementación, refactorizaciones, pruebas | GPT-6.1 Terra (primera opción, proveedor OpenAI), Claude Sonnet 5.5 |
-| B: económico | Búsquedas en el código, revisiones acotadas, cambios mecánicos, resúmenes | DeepSeek V4.1 Flash (Mistral; también en OpenCode Go), Claude Haiku 5.5, GPT-6 Luna |
-| C: muy barato o gratis | Tareas triviales: listar archivos, comprobar un dato concreto | GLM-5.3-Flash, Qwen3.8 Flash, MiMo-V2.6-Flash, variantes gratuitas de OpenCode |
-| Alternativas | Cuando falla o se agota la cuota del modelo elegido | Gemini 3.8 Flash, Codestral (código), DeepSeek V4 Pro |
-
-- Antes de lanzar un subagente, indica claramente al usuario qué subagente se va a usar: tipo de agente, modelo, proveedor y nivel, y para qué tarea. Si cambias de modelo durante el trabajo, dilo igual de claro.
-- Los modelos gratuitos no escriben código de producción.
-- El trabajo de los niveles B y C lo revisa el agente principal antes de darlo por bueno.
+- Trabaja directamente por defecto. Delega solo si el usuario lo solicita.
+- Para búsquedas, resúmenes y comprobaciones sencillas, prioriza **Hy4 Flash Free**, ya probado. Alternativas gratuitas: **DeepSeek V4.1 Flash Free**, **MiMo V2.6 Flash Free**, **Flint 40B Free** y **Nemotron 3.5 Lightning Free**.
+- **OpenCode Go** es opcional. **Hy4 Flash** ya respondió en esta cuenta. El catálogo también ofrece **GLM-5.4**, **MiniMax M4**, **Qwen4 Max**, **Kimi K3.1 Pro**, **Grok 4.7**, **GPT-6 Luna** y **Claude Haiku 5.5**; su acceso individual no se ha verificado.
+- Consulta `/models` antes de elegir: la disponibilidad y las cuotas cambian. Mistral no está suscrito y no se usa como respaldo. Si el modelo solicitado no está disponible, informa al usuario.
+- El agente principal revisa y valida cualquier trabajo delegado.
 
 ## Asistente de escritura: autenticación
 - El asistente de escritura usa exclusivamente el binario oficial de Claude Code con la sesión o el mecanismo OAuth oficialmente soportado del usuario; WordCraft no extrae ni copia sus tokens.

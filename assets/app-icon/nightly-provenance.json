@@ -1,0 +1,72 @@
+{
+  "title": "WordCraft nightly deep-background icons",
+  "author": "@skylartaylor",
+  "license": "MIT OR Apache-2.0",
+  "source_commit": null,
+  "inputs": [
+    {
+      "path": "assets/app-icon/hicolor/256x256/apps/ai.storyteller.wordcraft.png",
+      "sha256": "7111a8a8c58b226fdcb6d5f03eff7500c91608046ba9e6cedece5d71aada2a87",
+      "purpose": "Windows/Linux native256 master"
+    },
+    {
+      "path": "assets/app-icon/wordcraft.ico",
+      "sha256": "662750ea9356f965c0f6c0bb5b441ab2a9795124a8cf5ab1bd7df82b29de31ac",
+      "purpose": "nine full-bleed frames, 16-256 px"
+    },
+    {
+      "path": "assets/app-icon/wordcraft.icns",
+      "sha256": "f94574b51d59c27955c0f46935c3a00b1c2c3f1ec00e763983a43db5e27636a6",
+      "purpose": "padded macOS frames, 32-1024 px"
+    },
+    {
+      "path": "assets/app-icon/wordcraft-macos-512.png",
+      "sha256": "a1800efa819c89a0876c0862bec72072c7cddb97cb195f7d325e2bdd85b070ea",
+      "purpose": "padded macOS master (box-filtered down to the 16/32/64 px slots, never upscaled)"
+    }
+  ],
+  "method": {
+    "kind": "derived from the project-owned stable renders by a committed, reproducible script",
+    "original_palette": {
+      "ink": "#0b0b0c",
+      "paper": "#efe9dc",
+      "background": "#3b5bdb"
+    },
+    "nightly_background": "#232c67",
+    "transform": "Decompose every pixel in the stable three-colour palette (ink, paper, background) and rebuild it with the Nightly background, keeping the ink and paper weights, alpha and padding. Clamped and renormalised where an antialiased pixel falls outside the triangle. No crescent, letter or badge.",
+    "generator": "packaging/nightly-icons.py",
+    "generator_sha256": "7a31bc6d3a00d991cf4fd6b1f2ce06b3bdc9201525d207ba84a935a877ee8e4a",
+    "reproduce": "python3 packaging/nightly-icons.py --check"
+  },
+  "outputs": {
+    "assets/app-icon/wordcraft-nightly.png": "c20e007a9e2d2eb322ce8f57647fec33d6c07863f8949f0452dfa26c43008395",
+    "assets/app-icon/wordcraft-nightly.ico": "e0c09aba4b847c8c0ca02784e3c2e2fcc721ecf06ecfbee2d843ab03edfc0ee5",
+    "assets/app-icon/wordcraft-nightly-1024.png": "f654df03778168cca9e59eb79b792c23f7a119bfc67934c81422e773213967de",
+    "assets/app-icon/wordcraft-nightly.icns": "342308a09d8b0465cc48f500f0e0155927f550b78d2b2a36345e6788a4ce616e"
+  },
+  "ico_frame_sizes": [
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64,
+    128,
+    256
+  ],
+  "icns_png_slots": {
+    "icp4": 16,
+    "icp5": 32,
+    "icp6": 64,
+    "ic07": 128,
+    "ic08": 256,
+    "ic13": 256,
+    "ic09": 512,
+    "ic14": 512,
+    "ic10": 1024,
+    "ic11": 32,
+    "ic12": 64
+  },
+  "validation": "Every output is re-derived from the committed inputs by the committed script (--check) and compared by SHA-256; the frames' pixel dimensions and the containers' members are checked while deriving; the foreground and padding were compared visually against the stable renders. Native Explorer/Finder qualification is unrun."
+}

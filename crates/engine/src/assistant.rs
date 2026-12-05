@@ -615,7 +615,7 @@ fn apply_markdown(s: &mut Session, e: &Edit) -> Result<Option<Shift>, CmdError> 
     if e.middle.trim().is_empty() {
         remove_target(s, e, &dest, whole, before)?;
     } else {
-        let mut frag = crate::cmd::paste::markdown_fragment(s, &e.middle);
+        let mut frag = crate::cmd::paste::markdown_fragment(s, &e.middle)?;
         blend(&mut frag, &dest, dest_structural, e.from.off, whole);
         let first = match frag.blocks.first() {
             Some(Block::Para(p)) => Some(p.props.clone()),
