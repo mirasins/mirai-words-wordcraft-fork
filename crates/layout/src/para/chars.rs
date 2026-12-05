@@ -144,9 +144,12 @@ pub(super) fn lookup_family<'f>(doc: &'f Document, font: &'f str) -> &'f str {
     let listed = |list: &[String]| {
         !list.is_empty() && font.split(';').map(str::trim).filter(|f| !f.is_empty()).any(|f| list.iter().any(|r| r.eq_ignore_ascii_case(f)))
     };
-    let alternate = settings.font_alt_names.iter().find(|(f, _)| f.eq_ignore_ascii_case(font)).map(|(_, alt)| alt.as_str());
+    // Exact key match: the font-table loader stores both the full `w:name` (including semicolon
+    // fallback lists) and each segment, plus each semicolon-separated `w:altName` alternative.
+    let alt_entries = || settings.font_alt_names.iter().filter(|(f, _)| f.eq_ignore_ascii_case(font)).map(|(_, alt)| alt.as_str());
+    let has_alternate = alt_entries().next().is_some();
     let roman = listed(&settings.roman_fonts);
-    if alternate.is_none() && !roman {
+    if !has_alternate && !roman {
         return font;
     }
     let db = wordcraft_fonts::FontDb::global();
@@ -160,11 +163,12 @@ pub(super) fn lookup_family<'f>(doc: &'f Document, font: &'f str) -> &'f str {
     let drawable =
         |f: &&str| !f.is_empty() && (installed(f) || wordcraft_fonts::word::has_installed_substitute(f) || f.eq_ignore_ascii_case("Calibri"));
     // ECMA-376 calls the alternate a comma-separated list, but Word reads the whole value as one
-    // name (MS-OE376 2.1.264), so a value with a comma names a font that isn't there.
-    if let Some(alt) = alternate.map(str::trim).filter(drawable) {
+    // name (MS-OE376 2.1.264), so a value with a comma names a font that isn't there. Semicolon
+    // lists are stored as separate `font_alt_names` rows; try each until one can be drawn.
+    if let Some(alt) = alt_entries().map(str::trim).find(drawable) {
         return alt;
     }
-    let modern_alternate_missing = alternate.is_some() && listed(&settings.modern_fonts);
+    let modern_alternate_missing = has_alternate && listed(&settings.modern_fonts);
     // Thai, symbol and fonts with substitutes of their own keep their name: those substitutes
     // draw them, Cambria wouldn't.
     if (roman || modern_alternate_missing)
