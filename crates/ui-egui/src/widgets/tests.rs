@@ -1,8 +1,5 @@
-use std::path::Path;
 use std::sync::Arc;
 
-use craft::font_manager::Catalog;
-use craft::font_manager::craft_font_catalog::{FontEnv, Os};
 use craft::font_manager::missing::MissingFontsWords;
 use craft::host::{Host, PickKind, ScriptedFiles};
 use craft::ui::buttons::IconButton;
@@ -13,17 +10,8 @@ use egui_kittest::kittest::{By, NodeT, Queryable};
 use serde_json::{Value, json};
 use wordcraft_engine::Session;
 
+use crate::test_harness::fixed_catalog;
 use crate::{Services, WordApp};
-
-fn fixed_catalog() -> Arc<Catalog> {
-    let env = FontEnv { os: Os::None, ..Default::default() };
-    let catalog = Arc::new(Catalog::new(env).with_font_service(false));
-    catalog.set_app_dirs(vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts")]);
-    catalog.rescan();
-    assert!(catalog.is_ready(), "fixed font catalog scanned synchronously");
-    assert!(catalog.families().iter().any(|f| f == "Inter"), "fixed catalog loaded assets/fonts");
-    catalog
-}
 
 fn open_ribbon_font_box(h: &mut egui_kittest::Harness<'static, WordApp>) {
     h.get_by_role_and_label(Role::ComboBox, "Font").click();
@@ -263,7 +251,9 @@ fn the_typed_list_shows_on_the_frame_of_the_keystroke() {
         "missing-font advice should wait until the pointer rests on the warning mark"
     );
     h.event(egui::Event::PointerMoved(warning_pos));
-    let delay_frames = (tooltip::DELAY / 0.25).ceil() as usize + 3;
+    let step_dt = f64::from(h.ctx.input(|i| i.predicted_dt));
+    assert!(step_dt > 0.0, "harness step_dt must be positive, got {step_dt}");
+    let delay_frames = (tooltip::DELAY / step_dt).ceil() as usize + 3;
     h.run_steps(delay_frames);
     assert!(
         h.query_by_label(expected_note.as_str()).is_some(),
