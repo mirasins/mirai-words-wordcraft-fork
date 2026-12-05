@@ -10,6 +10,6 @@ fn wasm_summary_lists_only_crates_with_checked_test_targets() {
     let summary = stdout.lines().find(|line| line.starts_with("wasm32-unknown-unknown check: ok")).expect("wasm summary");
     assert_eq!(
         summary,
-        "wasm32-unknown-unknown check: ok (15 crates, 8 test crates: wordcraft-control-key, wordcraft-docbin, wordcraft-engine, wordcraft-geom, wordcraft-layout, wordcraft-mcp, wordcraft-pdf, wordcraft-render)"
+        "wasm32-unknown-unknown check: ok (16 crates, 9 test crates: wordcraft-assistant, wordcraft-control-key, wordcraft-docbin, wordcraft-engine, wordcraft-geom, wordcraft-layout, wordcraft-mcp, wordcraft-pdf, wordcraft-render)"
     );
 }
