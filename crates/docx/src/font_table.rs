@@ -31,23 +31,52 @@ pub(crate) fn fill_from_passthrough(doc: &mut Document) {
 }
 
 fn font_table_key(passthrough: &std::collections::BTreeMap<String, std::sync::Arc<Vec<u8>>>) -> Option<&str> {
-    passthrough.keys().find(|k| {
-        let leaf = k.rsplit('/').next().unwrap_or(k.as_str());
-        leaf.eq_ignore_ascii_case("fontTable.xml")
-    }).map(String::as_str)
+    passthrough
+        .keys()
+        .find(|k| {
+            let leaf = k.rsplit('/').next().unwrap_or(k.as_str());
+            leaf.eq_ignore_ascii_case("fontTable.xml")
+        })
+        .map(String::as_str)
+}
+
+fn keep_font_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_FONT_NAME
+}
+
+/// Primary keys for an altName: the full `w:name` (so a run font that is itself a semicolon
+/// fallback list still matches `lookup_family`'s exact compare) and each trimmed segment.
+fn alt_name_keys(name: &str) -> Vec<&str> {
+    let mut keys = Vec::new();
+    if keep_font_name(name) {
+        keys.push(name);
+    }
+    for primary in name.split(';').map(str::trim).filter(|n| keep_font_name(n)) {
+        if !keys.iter().any(|k| k.eq_ignore_ascii_case(primary)) {
+            keys.push(primary);
+        }
+    }
+    keys
+}
+
+/// `w:altName` alternatives: Word's fallback lists use `;`, so split, trim, and keep each face.
+fn alt_name_values(alt: &str) -> Vec<&str> {
+    alt.split(';').map(str::trim).filter(|a| keep_font_name(a)).collect()
 }
 
 fn apply_font_table(doc: &mut Document, table: &El) {
     let mut modern = Vec::new();
     let mut alts = Vec::new();
     for font in table.children("w:font").take(MAX_TABLE_FONTS) {
-        let Some(name) = font.attr("w:name").map(str::trim).filter(|n| !n.is_empty() && n.len() <= MAX_FONT_NAME) else {
+        let Some(name) = font.attr("w:name").map(str::trim).filter(|n| keep_font_name(n)) else {
             continue;
         };
-        if let Some(alt) = font.child("w:altName").and_then(|a| a.attr("w:val")).map(str::trim).filter(|a| !a.is_empty() && a.len() <= MAX_FONT_NAME)
-        {
-            for primary in name.split(';').map(str::trim).filter(|n| !n.is_empty() && n.len() <= MAX_FONT_NAME) {
-                alts.push((primary.to_string(), alt.to_string()));
+        if let Some(alt) = font.child("w:altName").and_then(|a| a.attr("w:val")).map(str::trim).filter(|a| !a.is_empty()) {
+            let values = alt_name_values(alt);
+            for key in alt_name_keys(name) {
+                for value in &values {
+                    alts.push((key.to_string(), (*value).to_string()));
+                }
             }
         }
         let family = font.child("w:family").and_then(|v| v.attr("w:val")).map(str::trim);
@@ -58,7 +87,7 @@ fn apply_font_table(doc: &mut Document, table: &El) {
         if charset.is_some_and(|c| EAST_ASIAN_CHARSETS.iter().any(|e| e.eq_ignore_ascii_case(c))) {
             continue;
         }
-        for primary in name.split(';').map(str::trim).filter(|n| !n.is_empty() && n.len() <= MAX_FONT_NAME) {
+        for primary in name.split(';').map(str::trim).filter(|n| keep_font_name(n)) {
             modern.push(primary.to_string());
         }
     }
@@ -84,5 +113,28 @@ mod tests {
         fill_from_passthrough(&mut doc);
         assert_eq!(doc.settings.modern_fonts, ["Brand Mono"]);
         assert_eq!(doc.settings.font_alt_names, [("Brand Mono".into(), "Courier New".into())]);
+    }
+
+    /// A semicolon fallback list in `w:name` must keep the full list as a key (so `lookup_family`'s
+    /// exact match still finds the alternate), and a semicolon list in `w:altName` must yield each
+    /// trimmed alternative — otherwise those alternates are never used.
+    #[test]
+    fn semicolon_alt_name_lists_are_split_and_keyed_by_full_fallback_name() {
+        let xml = br#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:font w:name="Brand Missing;Also Missing"><w:altName w:val="No Such Alt; Courier New "/></w:font>
+</w:fonts>"#;
+        let mut doc = Document::new();
+        doc.passthrough.insert("word/fontTable.xml".into(), Arc::new(xml.to_vec()));
+        fill_from_passthrough(&mut doc);
+        let expected = [
+            ("Brand Missing;Also Missing".into(), "No Such Alt".into()),
+            ("Brand Missing;Also Missing".into(), "Courier New".into()),
+            ("Brand Missing".into(), "No Such Alt".into()),
+            ("Brand Missing".into(), "Courier New".into()),
+            ("Also Missing".into(), "No Such Alt".into()),
+            ("Also Missing".into(), "Courier New".into()),
+        ];
+        assert_eq!(doc.settings.font_alt_names, expected);
     }
 }
