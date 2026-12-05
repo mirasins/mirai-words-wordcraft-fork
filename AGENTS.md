@@ -82,29 +82,11 @@ WordCraft is a Rust word processor targeting Microsoft Word parity, for macOS, W
 - This Mirai fork has removed the ArtCraft brand files (`docs/brand/`, ArtCraft Team trademarks), as upstream asks of forks. Keep them out when merging upstream.
 
 
-## OpenCode: delegación a subagentes
-- Usa GPT-6.1 Terra como primera opción para subagentes, priorizando el proveedor OpenAI. Puedes usar otros modelos y proveedores cuando la tarea lo requiera. Consulta los modelos disponibles antes de seleccionarlos; no fijes identificadores de API en el código o la documentación.
-- Delega tareas acotadas de búsqueda, revisión, implementación y pruebas según las capacidades disponibles, sin exigir verificación cruzada entre proveedores. El usuario decidirá cuándo verificar el trabajo o solicitar un agente verificador.
-- Puedes usar modelos de cualquiera de los proveedores disponibles según la tarea; no hay restricción de proveedor para los subagentes.
-- Considera capacidad, fiabilidad, coste y disponibilidad. Si un modelo falla o agota su cuota, informa del cambio y elige una alternativa adecuada de cualquier proveedor disponible; no insistas en el modelo que está fallando.
-- Para resolver problemas complicados (diseño o arquitectura difícil, errores que no ceden, revisiones de alto riesgo), puedes escalar a modelos más capaces, como Claude Opus 5.5, GPT-6.1 Sol u otros de gama alta disponibles. Indica por qué escalas y vuelve al modelo habitual para el trabajo rutinario.
-- El agente principal coordina, toma las decisiones complejas y hace la revisión final del trabajo delegado.
-- Si un modelo solicitado no está disponible, informa al usuario y usa otro cuando sea adecuado.
+## Delegación a subagentes
 
-### Niveles de modelos y roles
-Los niveles orientan la elección; consulta antes los modelos y precios disponibles, porque cambian.
-
-| Nivel | Rol | Modelos |
-|---|---|---|
-| S: escalar | Arquitectura o diseño difícil, errores que no ceden, revisiones de alto riesgo | Claude Opus 5.5, GPT-6.1 Sol |
-| A: habitual | Implementación, refactorizaciones, pruebas | GPT-6.1 Terra (primera opción, proveedor OpenAI), Claude Sonnet 5.5 |
-| B: económico | Búsquedas en el código, revisiones acotadas, cambios mecánicos, resúmenes | DeepSeek V4.1 Flash (Mistral; también en OpenCode Go), Claude Haiku 5.5, GPT-6 Luna |
-| C: muy barato o gratis | Tareas triviales: listar archivos, comprobar un dato concreto | GLM-5.3-Flash, Qwen3.8 Flash, MiMo-V2.6-Flash, variantes gratuitas de OpenCode |
-| Alternativas | Cuando falla o se agota la cuota del modelo elegido | Gemini 3.8 Flash, Codestral (código), DeepSeek V4 Pro |
-
-- Antes de lanzar un subagente, indica claramente al usuario qué subagente se va a usar: tipo de agente, modelo, proveedor y nivel, y para qué tarea. Si cambias de modelo durante el trabajo, dilo igual de claro.
-- Los modelos gratuitos no escriben código de producción.
-- El trabajo de los niveles B y C lo revisa el agente principal antes de darlo por bueno.
+- Trabaja directamente por defecto. Delega solo si el usuario lo solicita.
+- Comprueba los modelos disponibles. OpenCode Go no es la opción predeterminada y Mistral no está suscrito. Si la opción solicitada no está disponible, informa al usuario.
+- El agente principal revisa y valida cualquier trabajo delegado.
 
 ## Asistente de escritura: autenticación
 - El asistente de escritura usa exclusivamente el binario oficial de Claude Code con la sesión o el mecanismo OAuth oficialmente soportado del usuario; WordCraft no extrae ni copia sus tokens.
