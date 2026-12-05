@@ -508,7 +508,7 @@ fn show_in_document(app: &mut WordApp, id: u64) {
                 p.applied = previews.iter().map(|v| v.index).collect();
                 p.previews = previews;
             }
-            app.canvas.want_focus = false;
+            app.canvas.focus_pending = false;
         }
         Err(error) => {
             app.assistant.message = format!("{} {error}", tl!("The suggestions could not be shown in the document:"));
@@ -548,7 +548,7 @@ fn resolve_suggestion(app: &mut WordApp, params: &Value) -> Result<Value, String
         }
         resolved += usize::from(found > 0);
     }
-    app.canvas.want_focus = false;
+    app.canvas.focus_pending = false;
     Ok(json!({"resolved":resolved}))
 }
 
@@ -598,7 +598,7 @@ fn accept(app: &mut WordApp, params: &Value) -> Result<Value, String> {
         }
         p.undo_revision = Some(revision);
     }
-    app.canvas.want_focus = false;
+    app.canvas.focus_pending = false;
     Ok(result)
 }
 
@@ -739,6 +739,11 @@ type Action = Option<(&'static str, Value)>;
 /// Non-modal, docked assistant panel. Opening it never starts a provider call.
 pub fn show(app: &mut WordApp, ui: &mut egui::Ui, ctx: &egui::Context) {
     if !app.assistant.open {
+        return;
+    }
+    // The shell runs the body once to measure it and again to draw it, within one pass. The panel has a fixed id and
+    // its widgets would clash with themselves, so only the drawing run shows it.
+    if craft::ui::runtime::measure::active(ctx) {
         return;
     }
     let mut action: Action = None;
@@ -886,7 +891,15 @@ fn context_note(ui: &mut egui::Ui) {
     let tokens = crate::theme::Tokens::get(ui.ctx());
     egui::Frame::new().fill(tokens.assistant_surface).corner_radius(7).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new("↳").strong().color(tokens.assistant_info));
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+            let stroke = egui::Stroke::new(1.4, tokens.assistant_info);
+            let tip = rect.left_top() + egui::vec2(10.0, 8.0);
+            let turn = rect.left_top() + egui::vec2(2.0, 8.0);
+            ui.painter().line_segment([rect.left_top() + egui::vec2(2.0, 2.0), turn], stroke);
+            ui.painter().line_segment([turn, tip], stroke);
+            for dy in [-3.0, 3.0] {
+                ui.painter().line_segment([tip, tip + egui::vec2(-3.0, dy)], stroke);
+            }
             ui.label(egui::RichText::new(tl!("Suggestions appear in the document as tracked changes until you accept or reject them.")).small());
         });
     });
@@ -943,32 +956,29 @@ fn error_card(ui: &mut egui::Ui, error: &str) {
 }
 
 fn writing_options(ui: &mut egui::Ui, state: &mut State, action: &mut Action) {
+    use craft::ui::contract::{Bind, Entry, Props as _, Show as _};
+    use craft::ui::pickers::Select;
+
     let tokens = crate::theme::Tokens::get(ui.ctx());
     ui.collapsing(egui::RichText::new(tl!("Writing options")).small().color(tokens.assistant_muted), |ui| {
         egui::ScrollArea::vertical().id_salt("assistant-options").max_height(240.0).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(tl!("Scope"));
-                craft_ui::ComboBox::from_id_salt("assistant-scope").selected_text(scope_label(&state.scope)).show_ui(ui, |ui| {
-                    for scope in ["auto", "selection", "paragraph", "section", "document"] {
-                        if ui.selectable_value(&mut state.scope, scope.into(), scope_label(scope)).changed() {
-                            state.warned = false;
-                        }
-                    }
-                });
+                let scopes =
+                    ["auto", "selection", "paragraph", "section", "document"].map(|id| Entry::new(id.to_owned(), scope_label(id).to_owned()));
+                let selected = Select::new(tl!("Scope").to_owned(), Bind::given(state.scope.clone()), &scopes).id_salt("assistant-scope").show(ui);
+                if let Some(scope) = selected.events.committed().filter(|scope| **scope != state.scope) {
+                    state.scope.clone_from(scope);
+                    state.warned = false;
+                }
             });
             ui.small(tl!("Automatic: selected text, or the whole document when nothing is selected."));
             ui.horizontal_wrapped(|ui| {
-                let model_label = ui.label(tl!("Model"));
-                craft_ui::ComboBox::from_id_salt("assistant-model")
-                    .selected_text(if state.model.is_empty() { tl!("Claude Code default") } else { state.model.as_str() })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut state.model, String::new(), tl!("Claude Code default"));
-                        for (alias, label) in [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")] {
-                            ui.selectable_value(&mut state.model, alias.into(), tl!(label));
-                        }
-                    })
-                    .response
-                    .labelled_by(model_label.id);
+                let models = [("", tl!("Claude Code default")), ("sonnet", tl!("Sonnet")), ("opus", tl!("Opus")), ("haiku", tl!("Haiku"))]
+                    .map(|(id, label)| Entry::new(id.to_owned(), label.to_owned()));
+                let selected = Select::new(tl!("Model").to_owned(), Bind::given(state.model.clone()), &models).id_salt("assistant-model").show(ui);
+                if let Some(model) = selected.events.committed() {
+                    state.model.clone_from(model);
+                }
             });
             ui.add(
                 egui::TextEdit::singleline(&mut state.model).hint_text(tl!("Custom model alias or id")).char_limit(64).desired_width(f32::INFINITY),
@@ -1630,13 +1640,7 @@ first, second"
     fn review_exposes_original_suggested_and_apply_to_accesskit() {
         use egui_kittest::kittest::Queryable;
         let app = reviewed_app();
-        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(1100.0, 1000.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut harness = crate::test_harness::builder().with_size(egui::vec2(1100.0, 1000.0)).build_eframe(|_| app);
         harness.run_steps(6);
         harness.get_by_label("Review changes").click();
         harness.run_steps(2);
@@ -1653,13 +1657,7 @@ first, second"
     #[test]
     fn shortcut_opens_and_escape_closes_without_sending() {
         let app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Hello")), Default::default());
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1100.0, 900.0)).build_eframe(|_| app);
         h.run_steps(3);
         h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::ALT | egui::Modifiers::SHIFT, egui::Key::A);
         h.run_steps(3);
@@ -1731,13 +1729,7 @@ first, second"
         let mut app = reviewed_app();
         app.assistant.model.clear();
         app.assistant.instruction = "A longer message.\n".repeat(80);
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1100.0, 1000.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(1100.0, 1000.0)).build_eframe(|_| app);
         h.run_steps(6);
         assert!(h.query_by_label("You").is_some());
         assert!(h.query_by_label("Mirai").is_some());
@@ -1764,13 +1756,7 @@ first, second"
         use egui_kittest::kittest::Queryable;
         let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::from_text("Current document.")), Default::default());
         app.assistant.open = true;
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 760.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 760.0)).build_eframe(|_| app);
         h.run_steps(5);
         for label in ["How can I help with your document?", "Summarize main ideas", "Review clarity", "Suggest next steps"] {
             assert!(h.query_by_label(label).is_some(), "missing {label}");
@@ -1789,13 +1775,7 @@ first, second"
         use egui_kittest::kittest::Queryable;
         let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
         app.assistant.open = true;
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 760.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 760.0)).build_eframe(|_| app);
         h.run_steps(5);
         assert!(h.query_by_label("Sign in").is_some());
         assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Check connection").is_some());
@@ -1817,13 +1797,7 @@ first, second"
         let mut app = WordApp::new(wordcraft_engine::Session::new(wordcraft_doc::Document::new()), Default::default());
         app.assistant.open = true;
         app.assistant.connection = Some(AuthState::Account);
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 760.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 760.0)).build_eframe(|_| app);
         h.run_steps(5);
         assert!(h.query_by_label("Change account").is_some());
         h.get_by_label("Change account").click();
@@ -1847,13 +1821,7 @@ first, second"
         app.assistant.instruction = "Keep a draft".into();
         app.assistant.warned = true;
         let document = app.session.doc.plain_text(wordcraft_doc::StoryRef::Body);
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 760.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 760.0)).build_eframe(|_| app);
         h.run_steps(4);
         assert!(h.query_all_by_label("Check connection").next().is_some());
         h.get_by_role_and_label(egui::accesskit::Role::Button, "New conversation").click();
@@ -1968,13 +1936,7 @@ first, second"
         app.assistant.open = true;
         app.assistant.scope = "document".into();
         app.assistant.instruction = "Improve".into();
-        let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(900.0, 760.0)).build_ui_state(
-            |ui, app: &mut WordApp| {
-                app.logic(ui.ctx());
-                app.ui(ui);
-            },
-            app,
-        );
+        let mut h = crate::test_harness::builder().with_size(egui::vec2(900.0, 760.0)).build_eframe(|_| app);
         h.run_steps(3);
         assert!(h.query_by_label("I approve sending the whole document for this request").is_none(), "no consent checkbox");
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Send").click();
