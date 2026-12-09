@@ -2201,6 +2201,30 @@ fn indic_and_khmer_backspace_removes_one_character() {
     assert_eq!(paras(&s)[0].0, "a");
 }
 
+/// #6766: a haraka typed after a letter of right-to-left text that came from a file (its runs
+/// marked right to left, as a reopened DOCX has them) goes into the letter's run, so the font
+/// places it on the letter. Typed text takes its direction from its own letters (#1543), but a
+/// combining mark has none: it took no direction, landed in a run of its own, and was shaped
+/// apart from its letter, drawn beside it instead of on it.
+#[test]
+fn a_typed_haraka_joins_the_run_of_its_letter() {
+    let mut s = typed("\u{0628}\u{064E}");
+    let path = s.sel.focus.path.clone();
+    for r in &mut s.doc.para_mut(StoryRef::Body, &path).unwrap().runs {
+        r.props.rtl = Some(true);
+    }
+    typ(&mut s, "\u{8}");
+    typ(&mut s, "\u{0650}");
+    let p = s.doc.para(StoryRef::Body, &path).unwrap();
+    assert_eq!(p.text, "\u{0628}\u{0650}");
+    assert_eq!(p.runs.len(), 1, "the mark is in its letter's run: {:?}", p.runs);
+    assert_eq!(p.props_of_char("\u{0628}".len()).rtl, Some(true));
+    // Typed letters still take their direction from themselves (#1543): Latin isn't right to left.
+    typ(&mut s, "a");
+    let p = s.doc.para(StoryRef::Body, &path).unwrap();
+    assert_eq!(p.props_of_char(p.text.len() - 1).rtl, None, "a typed Latin letter");
+}
+
 /// Arabic vowel and Quranic marks are individually editable without retyping their base (#4757).
 #[test]
 fn arabic_backspace_removes_one_mark_and_keeps_the_base() {
@@ -2780,6 +2804,97 @@ fn reject_all_takes_out_the_paragraph_breaks_a_tracked_paste_inserted() {
 }
 
 #[test]
+fn tracked_replacement_keeps_inserted_paragraphs_on_accept() {
+    for (original, replacement) in
+        [("one", "A1\nB1"), ("one\ntwo", "A1\nB1"), ("one\ntwo", "A1\nB1\nC1"), ("第一行\nسطر ثان", "新しい行\nسطر جديد\nFinal")]
+    {
+        let mut s = Session::new(wordcraft_doc::Document::from_text(original));
+        run(&mut s, "review.trackChanges", json!({"value": true}));
+        run(&mut s, "select.all", json!({}));
+        let before = s.doc.body.clone();
+        let depth = s.undo_depth();
+        run(&mut s, "edit.pasteText", json!({"text": replacement}));
+        assert_eq!(s.undo_depth(), depth + 1, "the replacement is one undo step");
+        let pending = s.doc.clone();
+        run(&mut s, "edit.undo", json!({}));
+        assert_eq!(s.doc.body, before);
+        run(&mut s, "edit.redo", json!({}));
+        assert_eq!(s.doc.body, pending.body);
+        for reopen in [false, true] {
+            let doc = if reopen { wordcraft_docx::read(&wordcraft_docx::write(&pending).unwrap()).unwrap() } else { pending.clone() };
+            let mut accept = Session::new(doc.clone());
+            run(&mut accept, "review.acceptAll", json!({}));
+            assert_eq!(accept.doc.plain_text(StoryRef::Body), replacement, "{original:?}, reopen={reopen}");
+            assert!(accept.doc.revisions.is_empty());
+            let mut reject = Session::new(doc);
+            run(&mut reject, "review.rejectAll", json!({}));
+            assert_eq!(reject.doc.plain_text(StoryRef::Body), original, "reopen={reopen}");
+            assert!(reject.doc.revisions.is_empty());
+        }
+    }
+}
+
+#[test]
+fn tracked_replacement_split_preserves_original_marks_and_formatting() {
+    let mut s = typed("old");
+    s.author = "Original author".into();
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    typ(&mut s, "\nlast");
+    let first = s.doc.para_mut(StoryRef::Body, &Pos::body(0, 0).path).unwrap();
+    first.mark.bold = Some(true);
+    first.mark.size = Some(14.0);
+    first
+        .format(0, first.len(), &|c| {
+            c.bold = Some(true);
+            c.size = Some(14.0);
+        })
+        .unwrap();
+    first.props.space_after = Some(7.0);
+    let original_mark = first.mark.clone();
+    let original_props = first.props.clone();
+    assert!(original_mark.ins.is_some());
+    s.author = "Replacement author".into();
+    run(&mut s, "select.all", json!({}));
+    run(&mut s, "edit.pasteText", json!({"text": "A1\nB1"}));
+    let inserted = s.doc.para_at(&Pos::body(0, 0)).unwrap();
+    assert!(inserted.mark.ins.is_some());
+    assert_ne!(inserted.mark.ins, original_mark.ins, "the new break belongs to the replacement author");
+    assert_eq!(inserted.mark.del, None, "a new break is not the original deleted break");
+    assert_eq!((inserted.mark.bold, inserted.mark.size), (Some(true), Some(14.0)));
+    assert_eq!(inserted.props, original_props);
+    let tail = s.doc.para_at(&Pos::body(1, 0)).unwrap();
+    assert_eq!(tail.mark.ins, original_mark.ins, "the original mark retains its insertion identity");
+    assert!(tail.mark.del.is_some(), "the replacement still deletes the original mark");
+    assert_eq!((tail.mark.bold, tail.mark.size), (Some(true), Some(14.0)));
+    assert_eq!(tail.props, original_props);
+}
+
+#[test]
+fn tracked_replacement_preserves_partial_selection_formatting() {
+    let mut s = Session::new(wordcraft_doc::Document::from_text("prefix old\nlast suffix"));
+    run(&mut s, "para.bullets", json!({}));
+    run(&mut s, "select.range", json!({"anchor": Pos::body(0, 0), "focus": Pos::body(0, 6)}));
+    run(&mut s, "format.bold", json!({"value": true}));
+    run(&mut s, "select.range", json!({"anchor": Pos::body(1, 4), "focus": Pos::body(1, 11)}));
+    run(&mut s, "format.italic", json!({"value": true}));
+    run(&mut s, "review.trackChanges", json!({"value": true}));
+    run(&mut s, "select.range", json!({"anchor": Pos::body(0, 7), "focus": Pos::body(1, 4)}));
+    run(&mut s, "edit.pasteText", json!({"text": "A1\nB1"}));
+    let pending = s.doc.clone();
+    for reopen in [false, true] {
+        let doc = if reopen { wordcraft_docx::read(&wordcraft_docx::write(&pending).unwrap()).unwrap() } else { pending.clone() };
+        let mut accept = Session::new(doc);
+        run(&mut accept, "review.acceptAll", json!({}));
+        assert_eq!(accept.doc.plain_text(StoryRef::Body), "prefix A1\nB1 suffix");
+        let first = accept.doc.para_at(&Pos::body(0, 0)).unwrap();
+        assert!(first.props.numbering.is_some(), "the untouched prefix stays in its list");
+        assert_eq!(first.props_of_char(0).bold, Some(true));
+        let last = accept.doc.para_at(&Pos::body(1, 0)).unwrap();
+        assert_eq!(last.props_of_char(last.len() - 1).italic, Some(true));
+    }
+}
+
+#[test]
 fn plain_text_paste_keeps_an_empty_paragraph_in_a_list() {
     // Issue #422: the pasted paragraph separators went through Enter, which ends the list on an
     // empty item, so `A\n\nB` lost its empty paragraph.
@@ -3229,6 +3344,24 @@ fn restoring_a_lowercase_i_preserves_the_deleted_separators_formatting_for_typin
 }
 
 #[test]
+fn moving_the_caret_away_and_back_drops_the_pending_lowercase_i_restore() {
+    let mut s = typed("so i ");
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "So I ");
+    run(&mut s, "caret.left", json!({}));
+    run(&mut s, "caret.right", json!({}));
+    typ(&mut s, "\u{8}");
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "So I", "caret move via command clears pronoun restore");
+
+    let mut s = typed("so i ");
+    let after = s.sel.clone();
+    let start = crate::Selection::caret(Pos { off: 0, ..after.focus.clone() });
+    s.set_selection(start);
+    s.set_selection(after);
+    typ(&mut s, "\u{8}");
+    assert_eq!(s.doc.plain_text(StoryRef::Body), "So I", "caret move via set_selection clears pronoun restore");
+}
+
+#[test]
 fn restoring_a_lowercase_i_keeps_its_hyperlink() {
     let mut s = typed("so ");
     run(&mut s, "insert.link", json!({"url": "https://example.org/", "text": "ab"}));
@@ -3497,6 +3630,53 @@ fn backspace_deletes_selected_columns_and_delete_clears_them() {
     run(&mut s, "table.selectColumn", json!({}));
     run(&mut s, "text.delete", json!({}));
     assert_eq!(table_cells(&s), [["a1", "", "c1"], ["a2", "", "c2"], ["a3", "", "c3"]]);
+}
+
+#[test]
+fn promote_and_demote_only_change_list_levels_in_selected_cells() {
+    for (command, changed_level) in [("para.promote", 0), ("para.demote", 2)] {
+        let mut s = table_between(0, 1);
+        let num = Arc::make_mut(&mut s.doc.numbering).try_add_list(wordcraft_doc::ListKind::Numbered).unwrap();
+        let story = StoryRef::Body;
+        for path in s.doc.para_paths(story) {
+            s.doc.para_mut(story, &path).unwrap().props.numbering = Some(wordcraft_doc::props::NumRef { num, level: 1 });
+        }
+
+        run(&mut s, "table.selectColumn", json!({}));
+        let range = s.cell_range().unwrap().clone();
+        assert_eq!((range.rows, range.cols), ((0, 2), (1, 1)));
+        let selected = s.sel.clone();
+        run(&mut s, command, json!({}));
+        assert_eq!(s.sel, selected);
+        for path in s.doc.para_paths(story) {
+            let expected = if path.cell().is_some_and(|(_, _, col)| col == 1) { changed_level } else { 1 };
+            let actual = s.doc.para(story, &path).unwrap().props.numbering;
+            assert_eq!(actual, Some(wordcraft_doc::props::NumRef { num, level: expected }), "{command}: {path:?}");
+        }
+
+        run(&mut s, "edit.undo", json!({}));
+        for path in s.doc.para_paths(story) {
+            assert_eq!(
+                s.doc.para(story, &path).unwrap().props.numbering,
+                Some(wordcraft_doc::props::NumRef { num, level: 1 }),
+                "undo {command}: {path:?}",
+            );
+        }
+    }
+}
+
+#[test]
+fn promote_keeps_the_heading_at_the_end_of_a_text_selection_in_scope() {
+    let mut s = typed("First\nSecond\nThird");
+    for index in 0..3 {
+        run(&mut s, "caret.set", json!({"pos": Pos::body(index, 0)}));
+        run(&mut s, "para.style", json!({"style": "Heading2"}));
+    }
+    assert_eq!(wordcraft_layout::outline::levels(&s.doc), [2, 2, 2]);
+    run(&mut s, "select.range", json!({"anchor": Pos::body(0, 1), "focus": Pos::body(1, 0)}));
+    assert!(s.cell_range().is_none());
+    run(&mut s, "para.promote", json!({}));
+    assert_eq!(wordcraft_layout::outline::levels(&s.doc), [1, 1, 2]);
 }
 
 /// The first top-level table's cells, row by row, one entry per block: a paragraph's text, or
@@ -4857,8 +5037,9 @@ fn label_and_text_x(s: &mut Session) -> (f32, f32) {
         .expect("a list label")
 }
 
-/// #4287: changing a list item's level (Change List Level, Tab, Shift+Tab) puts it at the new level's
-/// indent, also when it carried a direct indent (a ruler drag, a pasted block, a Word file's `w:ind`).
+/// #4287: changing a list item's level (Change List Level, Tab, Shift+Tab, Promote, Demote) puts it
+/// at the new level's indent, also when it carried a direct indent (a ruler drag, a pasted block, a
+/// Word file's `w:ind`).
 #[test]
 fn changing_a_list_level_drops_a_direct_indent() {
     // The reference: a fresh list item moved to level 2 with no direct indent in the way.
@@ -4878,7 +5059,7 @@ fn changing_a_list_level_drops_a_direct_indent() {
         run(&mut s, command, params);
         label_and_text_x(&mut s)
     };
-    for (command, params) in [("para.listLevel", json!({"level": 1})), ("para.indent", json!({}))] {
+    for (command, params) in [("para.listLevel", json!({"level": 1})), ("para.indent", json!({})), ("para.demote", json!({}))] {
         assert_eq!(dragged(command, params.clone()), fresh(command, params), "{command}");
     }
     // Tab at the start of the item takes it down a level the same way.
@@ -4907,8 +5088,8 @@ fn changing_a_list_level_drops_a_direct_indent() {
         label_and_text_x(&mut s)
     };
     assert_eq!(backtabbed(true), backtabbed(false), "text.backTab");
-    // Back out (Shift+Tab) from level 2 to 1 as well.
-    let back = |drag: bool| {
+    // Back out (Shift+Tab, Promote, #8905) from level 2 to 1 as well.
+    let back = |command: &str, drag: bool| {
         let mut s = s();
         typ(&mut s, "Item");
         run(&mut s, "para.numbering", json!({"kind": "upperLetter"}));
@@ -4916,10 +5097,12 @@ fn changing_a_list_level_drops_a_direct_indent() {
         if drag {
             run(&mut s, "para.indents", json!({"left": 200.0, "firstLine": -30.0}));
         }
-        run(&mut s, "para.outdent", json!({}));
+        run(&mut s, command, json!({}));
         label_and_text_x(&mut s)
     };
-    assert_eq!(back(true), back(false), "para.outdent");
+    for command in ["para.outdent", "para.promote"] {
+        assert_eq!(back(command, true), back(command, false), "{command}");
+    }
     // A ruler drag with no level change sticks.
     let mut s = s();
     typ(&mut s, "Item");
