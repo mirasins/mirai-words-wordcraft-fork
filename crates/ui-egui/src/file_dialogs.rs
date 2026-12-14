@@ -162,6 +162,11 @@ pub(crate) enum Asked {
     Done(Result<Value, String>),
 }
 
+/// The folder must be usable under the current document/automation access policy.
+fn usable_save_dir(path: &std::path::Path) -> bool {
+    wordcraft_engine::file_access::check_read(&path.to_string_lossy()).is_ok() && path.is_dir()
+}
+
 impl WordApp {
     /// Queue picks locally for a desktop host that parents panels by window.
     pub fn with_window_file_panels(mut self) -> Self {
@@ -626,14 +631,14 @@ impl WordApp {
             .and_then(|p| std::path::absolute(p).ok())
             .as_deref()
             .and_then(std::path::Path::parent)
-            .filter(|d| d.is_dir())
-            .or_else(|| self.services.documents_dir.as_deref().filter(|d| d.is_dir()))
+            .filter(|d| usable_save_dir(d))
+            .or_else(|| self.services.documents_dir.as_deref().filter(|d| usable_save_dir(d)))
             .map(|d| d.to_string_lossy().into_owned())
     }
 
     /// File › Save As › Documents: choose a name there, without silently overwriting a file.
     pub(crate) fn save_in_documents_dialog(&mut self) {
-        let dir = self.services.documents_dir.as_ref().filter(|d| d.is_dir()).map(|d| d.to_string_lossy().into_owned());
+        let dir = self.services.documents_dir.as_ref().filter(|d| usable_save_dir(d)).map(|d| d.to_string_lossy().into_owned());
         let name = self.default_save_name();
         let after = AfterPick::SaveAs { after: AfterSave::Nothing, document: self.session.document_id() };
         let mut req = PickRequest::save("document").file_name(name.clone()).save_as(true);
@@ -748,8 +753,12 @@ impl WordApp {
 
     /// Request loading local system installed fonts (web: queryLocalFonts).
     pub(crate) fn load_system_fonts(&mut self) {
-        if let Some(f) = &self.services.load_system_fonts {
-            f();
+        if let Some(load) = &self.services.load_system_fonts {
+            use wordcraft_engine::cmd::font::{font_key, missing_fonts};
+
+            let layout = self.session.layout();
+            let preferred = missing_fonts(&self.session.doc, &layout).into_iter().map(|missing| font_key(&missing.font)).collect();
+            load(preferred);
         } else {
             self.status(tl!("All system fonts are already available."));
         }

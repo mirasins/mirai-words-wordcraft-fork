@@ -24,6 +24,8 @@ mod launch_profile;
 mod native_menu;
 mod nightly_session;
 mod prefs;
+#[cfg(all(unix, not(target_os = "macos")))]
+mod primary;
 mod process_identity;
 mod profile_root;
 mod region;
@@ -376,6 +378,8 @@ fn services(spool: Spool, intake: FileIntake, nightly: bool) -> Services {
         documents_dir: dirs::document_dir().filter(|d| d.is_dir()),
         make_default_app,
         intake: Some(intake),
+        #[cfg(all(unix, not(target_os = "macos")))]
+        set_primary_text: Some(Box::new(primary::set)),
         ..Default::default()
     }
 }
