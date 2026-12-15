@@ -476,6 +476,10 @@ And [**ArtCraft**](https://getartcraft.com/) itself, the upstream team's AI imag
   <a href="https://github.com/mirasins/mirai-words-wordcraft-fork"><b>Source code</b></a>
 </p>
 
+## Privacy
+
+The [WordCraft desktop privacy policy](PRIVACY.md) applies to Storytold's upstream distribution, not to Mirai Words. For this fork's downloads and update channel, use the Mirai release links above.
+
 ## License and credits
 
 Mirai Words is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
