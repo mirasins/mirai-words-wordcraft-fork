@@ -457,6 +457,7 @@ fn resolve_all(s: &mut Session, accept: bool) -> CmdResult {
 /// Accept or reject only the changes made under `revs` (the writing assistant's suggestions), in
 /// every story, leaving every other change as it is. Returns how many paragraphs held one.
 pub(crate) fn resolve_revisions(s: &mut Session, revs: &std::collections::BTreeSet<u32>, accept: bool) -> Result<usize, CmdError> {
+    let resolution = if accept { Resolution::AcceptAll } else { Resolution::Reject };
     let ours = |c: &wordcraft_doc::props::CharProps| c.ins.is_some_and(|r| revs.contains(&r)) || c.del.is_some_and(|r| revs.contains(&r));
     let stories: Vec<StoryRef> = std::iter::once(StoryRef::Body).chain(s.doc.parts.keys().map(|k| StoryRef::Part(*k))).collect();
     let mut found = 0;
@@ -481,11 +482,11 @@ pub(crate) fn resolve_revisions(s: &mut Session, revs: &std::collections::BTreeS
                 para.touch();
             }
             for (a, b) in runs.into_iter().rev() {
-                resolve_runs(para, a, b, false, accept)?;
+                resolve_runs(para, a, b, false, resolution)?;
             }
             if mark {
                 let len = para.len();
-                resolve_para(s, st, &path, (len, len), (true, false), accept)?;
+                resolve_para(s, st, &path, (len, len), (true, false), resolution)?;
             }
         }
     }
