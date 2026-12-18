@@ -13,7 +13,7 @@ run_slots = 3
 test_threads = 4
 
 [workspace.package]
-version = "0.21.0-mirai.1"
+version = "0.21.0-mirai.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -59,6 +59,10 @@ craft-nightly = { git = "https://github.com/storytold/craft-libs", rev = "823197
 # foundation
 kurbo = { version = "0.13", features = ["serde"] }
 thiserror = "2"
+# Command lines: clap derive types, with completions and man pages generated from them (RFC-0018).
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+clap_mangen = "0.2"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 quick-xml = "0.41"

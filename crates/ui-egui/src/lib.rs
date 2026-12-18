@@ -122,7 +122,9 @@ mod state;
 pub(crate) use app::works_without_document;
 // PLAN: assumed shell-w13 leaves `HostSaveFn` and `Inbox` out of `services` (sh.A14 removes `host_save` and `inbox`).
 pub use app::fonts::ui_fonts;
-pub use services::Services;
+#[cfg(any(windows, unix))]
+pub use printing::native_print_papers;
+pub use services::{PrintPaper, Services};
 pub use state::{AutoSaveBlock, keeps_everything};
 
 /// A status-bar message and when it stops showing.
@@ -459,6 +461,7 @@ pub struct WordApp {
     pub printing: printing::State,
     /// Writing suggestions are local, ephemeral state, never serialized into a document or preferences.
     pub assistant: assistant::State,
+    pending_print_properties: Option<printing::PropertiesRequest>,
     print_feedback_seen: Option<printing::Feedback>,
     /// Which job message is current: bumped when a job starts and whenever the message changes,
     /// so a window can tell a new result from one it already said even when the text is the same.
