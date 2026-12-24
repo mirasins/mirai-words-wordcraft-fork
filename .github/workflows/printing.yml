@@ -40,7 +40,7 @@ jobs:
     # Tracks @main so suite-wide CI fixes reach every app without a PR in each repository.
     uses: storytold/craft-common-actions/.github/workflows/gate.yml@main
     with:
-      os: '["windows-latest","macos-latest"]'
+      os: '["windows-latest"]' # Mirai: no paid macOS runner
       timeout-minutes: 90
       # The catalogs include CJK interface languages, so the UI tests need the suite's fonts, as in
       # the gate (same commit as ci.yml and release.yml).
