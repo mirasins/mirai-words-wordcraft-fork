@@ -383,10 +383,10 @@ fn general_start_up_turns_the_start_screen_off_and_on() {
     let mut h = crate::test_harness::builder().with_size(egui::vec2(1440.0, 900.0)).build_eframe(|_| a);
     h.run_steps(4);
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Heading, "Start-up").is_some(), "the section is there");
-    h.get_by_label("Show the Start screen when Mirai Words starts").click();
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show the Start screen when Mirai Words starts").click();
     h.run_steps(4);
     assert!(!h.state().ui.start_screen, "the checkbox turns it off");
-    h.get_by_label("Show the Start screen when Mirai Words starts").click();
+    h.get_by_role_and_label(egui::accesskit::Role::CheckBox, "Show the Start screen when Mirai Words starts").click();
     h.run_steps(4);
     assert!(h.state().ui.start_screen, "and on again");
 }
